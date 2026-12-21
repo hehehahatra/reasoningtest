@@ -717,9 +717,9 @@ function track(){
 }
 
 /* ================= SCREENS ================= */
-function consent(){
+function consent(review){
   const missing=SB_URL.includes('PASTE_')||SB_KEY.includes('PASTE_');
-  app.innerHTML=`${TEST?'<div class="test">TEST MODE – data IS saved under an id starting TEST_ / CHẾ ĐỘ THỬ</div><div style="height:28px"></div>':''}
+  app.innerHTML=`${(TEST||(S&&S.test))?'<div class="test">TEST MODE – data IS saved under an id starting TEST_ / CHẾ ĐỘ THỬ</div><div style="height:28px"></div>':''}
   <div class="card">
    <h1>Reasoning &amp; General Knowledge Questionnaire</h1>
    <div class="vi" style="margin-bottom:14px">Bảng câu hỏi về lập luận và kiến thức chung</div>
@@ -732,11 +732,14 @@ function consent(){
    <div class="mu">${bi('Participation is voluntary and you may stop at any time by closing this page. Your responses are anonymous. We record your answers and how you use this page (for example response timing and whether you leave this tab), plus basic device type. We do not collect your name or other personal details. Data are used for research purposes only.',
         'Việc tham gia là tự nguyện và bạn có thể dừng bất cứ lúc nào bằng cách đóng trang. Câu trả lời của bạn được ẩn danh. Chúng tôi ghi lại câu trả lời và cách bạn sử dụng trang này (ví dụ thời gian trả lời và việc bạn rời khỏi tab), cùng loại thiết bị cơ bản. Chúng tôi không thu thập họ tên hay thông tin cá nhân khác. Dữ liệu chỉ dùng cho mục đích nghiên cứu.')}</div>
    <p class="mu">Researcher / Người thực hiện: ${esc(CONTACT)}</p>
-   <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="ok" style="margin-top:6px">
+   ${review?`<p class="mu">${bi('You have already agreed to take part. Your answers so far are saved.','Bạn đã đồng ý tham gia. Các câu trả lời của bạn đến giờ đã được giữ lại.')}</p>
+   <p><button id="go">Continue / Tiếp tục →</button></p>`
+   :`<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="ok" style="margin-top:6px">
      <span>${bi('I have read the information above and agree to take part.','Tôi đã đọc thông tin trên và đồng ý tham gia.')}</span></label>
    ${missing?'<p class="msg">Setup not finished: Supabase URL/key missing in the file.</p>':''}
-   <p><button id="go" disabled>Start / Bắt đầu</button></p>
+   <p><button id="go" disabled>Start / Bắt đầu</button></p>`}
   </div>`;
+  if(review){$('go').onclick=()=>go(1);window.scrollTo(0,0);return}
   $('ok').onchange=()=>{$('go').disabled=!$('ok').checked||missing};
   $('go').onclick=begin;
 }
@@ -745,8 +748,8 @@ function begin(){
   const opt={};QS.forEach(q=>{const keys=q.opts.map(o=>o.k);opt[q.id]=SHUFFLE_OPTIONS?shuffle(keys):keys});
   const ans={};QS.forEach(q=>ans[q.id]=blankAns());
   const pid=TEST?('TEST_'+newPid()):(urlPid||('P'+newPid()));
-  S={pid,order,opt,ans,page:0,finished:false,test:TEST};
-  persist();
+  S={pid,order,opt,ans,page:0,maxPage:0,finished:false,test:TEST};
+  persist();history.pushState({p:0},'','#p1');
   enq('participants',{pid,question_order:order,option_orders:opt,device:{ua:navigator.userAgent,w:innerWidth,h:innerHeight,touch:navigator.maxTouchPoints||0,lang:navigator.language}});
   ev('start');flush();
   render();
@@ -774,6 +777,7 @@ function qHtml(qid,pos){
 }
 function render(){
   if(S.finished)return final();
+  if(S.page<0){leaveAll();ev('page_enter');track();return consent(true)}
   const p=S.page,ids=S.order.slice(p*PAGE_SIZE,(p+1)*PAGE_SIZE);
   const last=p===PAGES-1;
   app.innerHTML=`${S.test?'<div class="test">TEST MODE – data IS saved under an id starting TEST_</div><div style="height:28px"></div>':''}
@@ -781,7 +785,7 @@ function render(){
    <div class="bar"><i style="width:${Math.round(p/PAGES*100)}%"></i></div>
    ${ids.map((id,i)=>qHtml(id,p*PAGE_SIZE+i+1)).join('')}
    <div class="msg" id="msg" role="alert"></div>
-   <div class="nav"><button class="sec" id="back" ${p===0?'disabled':''}>← Back / Quay lại</button>
+   <div class="nav"><button class="sec" id="back">← Back / Quay lại</button>
     <button id="next">${last?'Submit / Nộp bài':'Next / Tiếp theo →'}</button></div>`;
   $('back').onclick=()=>go(-1);
   $('next').onclick=()=>last?submit():go(1);
@@ -791,7 +795,7 @@ function render(){
 }
 const complete=a=>a.choice!=null&&a.diff!=null&&a.conf!=null&&a.seen!=null;
 const answered=()=>S.order.filter(id=>complete(S.ans[id])).length;
-function pageIds(){return S.order.slice(S.page*PAGE_SIZE,(S.page+1)*PAGE_SIZE)}
+function pageIds(){return S.page<0?[]:S.order.slice(S.page*PAGE_SIZE,(S.page+1)*PAGE_SIZE)}
 function validate(){
   let first=null;
   document.querySelectorAll('.q').forEach(c=>{
@@ -806,12 +810,24 @@ function validate(){
   return true;
 }
 function leaveSummary(){const d={};pageIds().forEach(id=>d[id]=S.ans[id].dwell);return d}
+function pageTag(p){return p<0?'#intro':'#p'+(p+1)}
 function go(dir){
-  if(dir>0&&!validate())return;
+  if(dir>0&&S.page>=0&&!validate())return;
   leaveAll();
   ev('page_leave',null,{dir:dir>0?'next':'back',dwell_ms:leaveSummary()});
-  S.page+=dir;persist();render();flush();
+  S.page+=dir;S.maxPage=Math.max(S.maxPage||0,S.page);persist();
+  history.pushState({p:S.page},'',pageTag(S.page));
+  render();flush();
 }
+/* browser Back / Forward buttons move between the same pages */
+window.addEventListener('popstate',e=>{
+  if(!S||S.finished||!e.state||typeof e.state.p!=='number')return;
+  let p=Math.min(e.state.p,S.maxPage||0);
+  if(p===S.page)return;
+  leaveAll();
+  ev('page_leave',null,{dir:'browser',dwell_ms:leaveSummary()});
+  S.page=p;persist();render();flush();
+});
 function submit(){
   if(!validate())return;
   const unanswered=S.order.filter(id=>!complete(S.ans[id]));
@@ -866,7 +882,7 @@ app.addEventListener('change',e=>{
 (function init(){
   if(S&&((urlPid&&S.pid!==urlPid)||(TEST&&(S.finished||!S.test)))){S=null;store.del('pt_state')}
   if(S&&!S.finished&&(!S.order||S.order.length!==QS.length)){S=null}
-  if(S)render();else consent();
+  if(S){history.replaceState({p:S.page},'',pageTag(S.page));render()}else{history.replaceState({p:-1},'',location.pathname+location.search);consent()}
   flush();
 })();
 </script>
